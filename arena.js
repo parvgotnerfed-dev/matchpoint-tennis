@@ -1,7 +1,7 @@
 import * as T from './three.min.js'
 import {athlete} from './player.js'
 import {mix,clamp} from './match.js'
-import {software} from './soft.js'
+import {software} from './soft.js?v=2'
 const {random:r,PI,sin,cos,abs}=Math
 function texture(w,h,draw){
  let c=document.createElement('canvas');c.width=w;c.height=h;draw(c.getContext('2d'),w,h)

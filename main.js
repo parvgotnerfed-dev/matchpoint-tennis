@@ -1,5 +1,7 @@
+import {backup} from './relay.js'
+let relay
 import {input,match,tick,clamp,mix,side} from './match.js'
-import {arena} from './arena.js'
+import {arena} from './arena.js?v=2'
 const $=s=>document.getElementById(s),now=()=>performance.now(),touch=()=>matchMedia('(pointer:coarse),(max-width:650px)').matches
 let audio,sound=true,noise
 function unlock(){
@@ -58,7 +60,7 @@ Array.from($('level').children).forEach((el,i)=>el.onclick=()=>{
  level=i;fx('ui');Array.from($('level').children).forEach((e,j)=>e.setAttribute('aria-pressed',String(i===j)))
 })
 function disconnect(){
- clearTimeout(timer);const p=peer,c=conn;peer=conn=null;room='';c?.close();p?.destroy()
+ clearTimeout(timer);const p=peer,c=conn;peer=conn=null;room='';relay?.close();relay=null;c?.close();p?.destroy()
 }
 function home(){
  disconnect();m=null;mode='';me=0;hide();clearInputs();$('menu').hidden=false;$('game').hidden=$('pause').hidden=true
@@ -78,7 +80,7 @@ function start(kind,initial){
 $('ai').onclick=()=>{fx('ui');start('ai')}
 function lobby(code=''){
  disconnect()
- dialog('Multiplayer',button('create','Create room')+'<form id="form"><input id="code" maxlength="6" autocomplete="off" placeholder="Room code" aria-label="Room code" required pattern="[a-zA-Z0-9]{6}">'+button('join','Join',true)+'</form><hr>'+button('here','Same keyboard',true)+'<p>Play online with a 6-character code or share one keyboard.</p>',home)
+ dialog('Multiplayer',button('create','Create room')+'<form id="form"><input id="code" maxlength="6" autocomplete="off" placeholder="Room code" aria-label="Room code" required pattern="[a-zA-Z0-9]{6}">'+button('join','Join',true)+'</form><hr>'+button('here','Same keyboard',true)+'<p>Share a room code or use one keyboard. If direct play fails, the game tries an encrypted relay.</p>',home)
  $('code').value=code;$('create').onclick=()=>openRoom('')
  $('form').onsubmit=e=>{e.preventDefault();openRoom($('code').value.toUpperCase())}
  $('here').onclick=()=>{
@@ -98,16 +100,18 @@ function openRoom(code){
  room=code||Array.from(crypto.getRandomValues(new Uint8Array(6)),v=>abc[v%abc.length]).join('')
  dialog(host?'Creating room':'Joining room','<p>Connecting to the court…</p>',()=>lobby())
  if(!window.Peer){failed('The connection service could not load. Try again or play on one keyboard.');return}
+ let shown=false
  const id='matchpoint-clay-2-'+room
- let p=peer=new Peer(host?id:undefined,{debug:0})
+ let p=peer=new Peer(host?id:'mpt-guest-'+crypto.randomUUID(),{debug:0,secure:true})
  timer=setTimeout(()=>failed('Could not connect. Check the room code and try another network.'),18000)
- p.on('error',e=>{if(p!==peer||conn?.open)return
- failed(e.type==='peer-unavailable'?'Room unavailable. Check the code and make sure the host is waiting.':'Could not connect to the room service. Try again or play locally.')})
- p.on('disconnected',()=>{if(p===peer&&!conn?.open)failed('Room service disconnected. Reopen the room to try again.')})
+ p.on('error',err=>{if(p===peer&&!conn&&err.type==='unavailable-id')failed('That code was already taken. Create another room.')})
  function attach(c){
  if(p!==peer||conn){c.close();return}
- conn=c
- c.on('open',()=>{if(conn!==c)return;clearTimeout(timer);onlineAt=now()
+ c.on('open',()=>{
+ if(p!==peer||conn){c.close();return}
+ conn=c;clearTimeout(timer);onlineAt=now()
+ if(c.relay)p.destroy()
+ else relay?.close()
  if(host)start('host')
  else timer=setTimeout(()=>failed('The host did not start the match.'),12000)
  })
@@ -121,6 +125,7 @@ function openRoom(code){
  keys[1]={x:clamp(v.x,-1,1),z:clamp(v.z,-1,1),power:clamp(v.power),id:v.id,aim:clamp(v.aim,-1,1),depth:clamp(v.depth,-1,1),kind:['hit','slice','lob'].includes(v.kind)?v.kind:'hit',key:v.key?'hit':''}
  }
  if(!host&&data.type==='state'){
+ if(m.phase!==data.m.phase||data.m.seq!==m.seq){m=data.m;frames=[]}
  frames.push({t:now(),state:data.m})
  if(frames.length>8)frames.shift()
  if(data.m.paused!==m.paused){m=data.m;frames=[];pauseUI()}
@@ -133,20 +138,25 @@ function openRoom(code){
  }
  p.on('connection',c=>{if(host)attach(c);else c.close()})
  p.on('open',()=>{
- if(p!==peer)return
+ if(p!==peer||conn)return
  if(!host){attach(p.connect(id,{reliable:true,serialization:'json'}));return}
- clearTimeout(timer)
+ showRoom()
+ })
+ relay=backup(room,host,showRoom,attach)
+ function showRoom(){
+ if(p!==peer||shown||conn)return
+ shown=true;clearTimeout(timer)
  dialog('Your room','<output>'+room+'</output><p>Waiting for a player. Send the invite link or share this room code.</p>'+button('copy','Copy invite link')+button('cancel','Cancel',true),()=>lobby())
  $('cancel').onclick=()=>lobby();$('copy').onclick=async()=>{
  const link=location.href.split('#')[0]+'#room='+room
  try{await navigator.clipboard.writeText(link);if($('copy'))$('copy').textContent='Link copied'}catch{if($('copy')){$('copy').outerHTML='<input aria-label="Invite link" readonly id="link" style="width:100%;text-transform:none">';$('link').value=link;$('link').select()}}
  }
- })
+ }
 }
 function sendKeys(){if(mode==='guest')send({type:'keys',epoch,u:keys[1]})}
 function interpolate(t){
  if(!frames.length)return
- const target=t-48
+ const target=t-(conn?.relay?86:42)
  while(frames.length>1&&frames[1].t<=target)frames.shift()
  let a=frames[0],b=frames[1];m=a.state
  if(!b||b.state.phase!==m.phase||b.state.seq!==m.seq)return
@@ -225,11 +235,11 @@ function hud(){
  for(let i=0;i<2;i++){
  let j=i?1-me:me;put('s'+i,m.pts[j]);$('n'+i).classList.toggle('serve',m.server===j)
  }
- put('status',Math.max(...m.pts)>=6&&m.pts[0]!==m.pts[1]?'Match point':m.rally>1?m.rally+' shots':'First to 7  ·  Win by 2')
+ put('status',m.phase==='point'?'Point complete':Math.max(...m.pts)>=6&&m.pts[0]!==m.pts[1]?'Match point':m.rally>1?m.rally+' shots':'First to 7  ·  Win by 2')
  put('speed',m.speed?m.speed+' km/h':'')
  let message=''
  if(ready){
- message=local?(mine?'P1 · Space':'P2 · Enter')+' to serve':mine?(touch()?'Hold Hit, release to serve':'Hold Space, release to serve'):'Opponent serving'
+ message=local?(mine?'P1 · Space':'P2 · Enter')+' to serve':mine?(touch()?'Hold Serve, then release':'Hold Space, release to serve'):'Opponent serving'
  }else if(m.phase==='flight'&&b.hitter!==me&&!local){
  let dist=(p.z-b.z)*side(me),time=dist/Math.max(1,Math.abs(b.vz))
  if(time<.48&&time>-.04&&!p.queue)message=u.key?'Release now':touch()?'Tap Hit':'Hit · Space'
@@ -255,7 +265,7 @@ function frame(t){
  if(!m)return
  if(mode==='guest')interpolate(t)
  else{acc+=dt;while(acc>=1/120){tick(m,keys,1/120);acc-=1/120}}
- if(online()&&t-netTime>=(m.paused||m.phase==='over'?300:30)){
+ if(online()&&t-netTime>=(m.paused||m.phase==='over'||m.phase==='ready'&&!keys[me].key?350:conn?.relay?96:30)){
  if(t-onlineAt>20000){failed('The connection timed out. Keep both game tabs open while playing.');return}
  if(mode==='guest')sendKeys()
  else send({type:'state',epoch,m})
@@ -263,5 +273,11 @@ function frame(t){
  }
  if(!m.paused){hud();draw(m,me,dt)}
 }
+setInterval(()=>{
+ if(online()&&document.hidden&&conn?.open){
+ if(mode==='guest')sendKeys()
+ else send({type:'state',epoch,m})
+ }
+},1600)
 requestAnimationFrame(frame)
 if(/^#room=[A-Z0-9]{6}$/i.test(location.hash))lobby(location.hash.slice(6))

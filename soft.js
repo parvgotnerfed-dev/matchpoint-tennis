@@ -36,7 +36,8 @@ export function software(canvas){
  let a=project(11.5*s,0,-18*f),b=project(11.5*s,0,10*f),c=project(11.5*s,2.4,10*f),d=project(11.5*s,2.4,-18*f)
  quad(g,a,b,c,d,'#10332e');line(g,d,c,'#d9d8bf',2)
  for(let t of [-1,1]){
- for(let z of [2.9,5.9])line(g,project(s*8.55,0,z*t),project(s*8.55,.52,z*t),'#ddd7c4',5)
+ quad(g,project(s*8.1,0,2.8*t),project(s*8.1,0,6*t),project(s*9.5,0,6*t+.3),project(s*9.5,0,2.8*t+.3),'#49191644')
+ for(let z of [2.96,5.87])for(let x of [8.13,8.87])line(g,project(s*x,0,z*t),project(s*x,.52,z*t),'#c8c4b8',4)
  quad(g,project(s*8,.5,2.8*t),project(s*8,.5,6*t),project(s*9,.5,6*t),project(s*9,.5,2.8*t),'#f1eddd')
  quad(g,project(s*9,.5,2.8*t),project(s*9,.5,6*t),project(s*9,1.3,6*t),project(s*9,1.3,2.8*t),'#0b3a33')
  }
@@ -117,7 +118,35 @@ export function software(canvas){
  for(let model of models){
  let {x,z}=model.position,pt=project(x,0,z),q=project(x,1,z),size=pt[1]-q[1]
  oval(pt,size*.6,'#351d2640',.2)
- line(ctx,pt,project(x+1.2,0,z+.6),'#441d1c44',size*.31)
+ // Project the animated body and racket onto the ground in the sun direction.
+ ctx.beginPath()
+ const v=new T.Vector3(),inv=world.matrixWorld.clone().invert(),mat=new T.Matrix4()
+ model.traverse(o=>{
+ if(!o.isMesh)return
+ const a=o.geometry.attributes.position.array
+ mat.multiplyMatrices(inv,o.matrixWorld)
+ const pts=[]
+ for(let n=0;n<a.length;n+=12){
+ v.fromArray(a,n).applyMatrix4(mat)
+ pts.push(project(v.x+v.y*.78,.01,v.z+v.y*.39))
+ }
+ pts.sort((a,b)=>a[0]-b[0]||a[1]-b[1])
+ let hull=[]
+ for(let pass=0;pass<2;pass++){
+ const start=hull.length
+ for(let p of pts){
+ while(hull.length>=start+2){
+ let a=hull[hull.length-2],b=hull[hull.length-1]
+ if((b[0]-a[0])*(p[1]-a[1])>(b[1]-a[1])*(p[0]-a[0]))break
+ hull.pop()
+ }
+ hull.push(p)
+ }
+ hull.pop();pts.reverse()
+ }
+ if(hull.length>2){ctx.moveTo(...hull[0]);for(let p of hull)ctx.lineTo(...p);ctx.closePath()}
+ })
+ ctx.fillStyle='#39151c55';ctx.fill()
  }
  person(models[reversed?0:1]);net();person(models[reversed?1:0])
  for(let i=circles.length-1;i>=0;i--){
