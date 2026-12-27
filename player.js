@@ -1,5 +1,5 @@
 import * as T from './three.min.js'
-import {clamp,side} from './match.js'
+import {clamp,side} from './match.js?v=3'
 const V=(...a)=>new T.Vector3(...a),Y=V(0,1,0),{abs,cos,sin,PI,sqrt,hypot}=Math
 const oval=new T.SphereGeometry(1,14,10),tube=new T.CylinderGeometry(1,1,1,12)
 function shape(rows){
@@ -98,24 +98,24 @@ export function athlete(world,i){
  let vx=p.vx*dir,vz=p.vz*dir,run=clamp(hypot(vx,vz)/5.5),step=p.step
  const serve=i===m.server&&m.phase==='toss',ready=i===m.server&&m.phase==='ready'
  let toss=serve?clamp(m.time/.62):0,follow=clamp(p.swing/.47)
- let swing=(1-follow)**2,load=(p.charge||p.queue?.power||0)*(1-swing),reach=p.hand
- if(m.phase==='flight'&&m.b.hitter!==i)reach=Math.sign((m.b.x-p.x)*dir)||1
+ let swing=(1-follow)**2,load=(p.wind||0)*(1-swing),reach=p.hand
+ if(m.phase==='flight'&&m.b.hitter!==i)reach=Math.sign((p.offset||m.b.x-p.x)*dir)||1
  let jump=.083*(serve?toss**6:p.over?swing:0)
- let h=.89+run*.046*abs(sin(step))+.009*sin(m.clock*4)-.057*load+jump
+ let h=.89+run*.048*abs(sin(step))-.105*swing*clamp((.95-p.contact)*1.6)+.009*sin(m.clock*4)-.057*load+jump
  root.position.set(p.x,0,p.z);pelvis.position.y=h
  body.position.set(0,h,0);body.rotation.order='YXZ'
  body.rotation.set(-.21+.18*toss+.022*vz-.085*load,-.092*vx+.17*run*sin(step)+reach*(.78*load-.7*sin(follow*PI))+.57*toss,-vx*.021)
  head.rotation.y=-body.rotation.y*.85-clamp((m.b.x-p.x)*dir*.077,-.43,.43);head.rotation.x=.18+.65*toss
  for(let n=0;n<2;n++){
  const j=2*n-1,phase=step+n*PI,lift=Math.max(0,sin(phase))*run,trail=cos(phase)
- let foot=V(j*(.27-.125*run)+vx*.055*trail,.098+lift*.253+jump,vz*.06*trail+.04*j+.127*lift)
+ let foot=V(j*(.27-.125*run)+vx*.063*trail,.098+lift*.253+jump,vz*.063*trail+.04*j+.127*lift)
  legs[n](V(j*.096,h,0),foot,lift*.92)
  }
  body.updateMatrix()
  const sh=j=>V(.203*j,.454,0).applyMatrix4(body.matrix),R=sh(1),L=sh(-1)
  let hand=V(.32+.12*run*cos(step),h+.215+.095*run*sin(step),-.41+.22*run*sin(step))
  let aim=V(.28,.51,-.82),other=V(-.36,h+.27-.08*run*sin(step),-.345-.26*run*sin(step))
- if(ready){hand.set(.37,h+.112,-.28);aim.set(.55,-.48,-.54);other.set(-.34,h+.09,-.31)}
+ if(ready){hand.set(.37,h+.112,-.28);aim.set(.77,.25,-.45);other.set(-.34,h+.09,-.31)}
  if(serve){
  other.lerp(V(-.25,1.97,-.35),clamp(toss*2))
  hand.lerp(V(.5,1.65,.24),clamp(toss*2));aim.set(.3,.95,.5)
@@ -123,10 +123,10 @@ export function athlete(world,i){
  }else{
  hand.lerp(V(.49*reach,h+.35,.07),load);aim.lerp(V(reach,.42,.36),load)
  let arc=sin(PI*follow),swinging=1-follow**2
- let target=p.over?V(.32,2.04,-.2):V(.56*reach,clamp(p.contact,.89,1.61),-.44)
+ let target=p.over?V(.32,2.04,-.2):V(clamp((p.contactX||0)*.48,-.58,.58),clamp(p.contact,.76,1.61),-.43)
  target.lerp(V(-.44*reach,h+.66,-.51),arc)
  hand.lerp(target,swinging)
- aim.lerp((p.over?V(.08,1,-.05):V(reach,.02,-.64)).lerp(V(-.9*reach,.83,-.08),arc),swinging)
+ aim.lerp((p.over?V(.08,1,-.05):V((p.contactX||.5*reach)-hand.x,p.contact-hand.y,-Math.max(.13,(p.contactZ||.6)+hand.z)).normalize()).lerp(V(-.9*reach,.83,-.08),arc),swinging)
  other.lerp(V(-.63,h+.38,.085),Math.max(arc,load))
  }
  hand.sub(R).clampLength(0,.637).add(R);other.sub(L).clampLength(0,.642).add(L)

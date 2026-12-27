@@ -36,8 +36,8 @@ export function backup(code,host,ready,accept){
  async function init(){
  if(!window.Paho||!crypto.subtle)return
  let base=await crypto.subtle.importKey('raw',encoder.encode(code),'PBKDF2',false,['deriveBits'])
- let bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:encoder.encode('matchpoint-tennis-v2'),iterations:100000,hash:'SHA-256'},base,384)
- topic='matchpoint-v2/'+Array.from(new Uint8Array(bits,32)).map(x=>x.toString(16).padStart(2,'0')).join('')+'/'
+ let bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:encoder.encode('matchpoint-tennis-v3'),iterations:100000,hash:'SHA-256'},base,384)
+ topic='matchpoint-v3/'+Array.from(new Uint8Array(bits,32)).map(x=>x.toString(16).padStart(2,'0')).join('')+'/'
  key=await crypto.subtle.importKey('raw',bits.slice(0,32),'AES-GCM',false,['encrypt','decrypt'])
  if(stopped)return
  client=new Paho.Client('wss://broker.emqx.io:8084/mqtt','mpt'+token)

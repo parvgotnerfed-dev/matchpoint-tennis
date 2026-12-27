@@ -19,7 +19,7 @@ export function software(canvas){
  let sw=Math.max(W,abs(x2-x0)*1.6)
  g.drawImage(stands,(W-sw)/2,top-sw*.17,sw,sw*.17)
  g.fillStyle='#e6dec5';g.fillRect(0,top-2,W,3)
- g.fillStyle='#0f332e';g.fillRect(0,top,W,y0-top+1)
+ g.fillStyle='#453472';g.fillRect(0,top,W,y0-top+1)
  g.drawImage(poster,min(x0,x2),top+(y0-top)*.14,abs(x2-x0),(y0-top)*.72)
  g.fillStyle='#ab522e';g.fillRect(0,y0,W,H-y0)
  let old=null
@@ -34,12 +34,12 @@ export function software(canvas){
  }
  for(let s of [-1,1]){
  let a=project(11.5*s,0,-18*f),b=project(11.5*s,0,10*f),c=project(11.5*s,2.4,10*f),d=project(11.5*s,2.4,-18*f)
- quad(g,a,b,c,d,'#10332e');line(g,d,c,'#d9d8bf',2)
+ quad(g,a,b,c,d,'#453472');line(g,d,c,'#d9d8bf',2)
  for(let t of [-1,1]){
  quad(g,project(s*8.1,0,2.8*t),project(s*8.1,0,6*t),project(s*9.5,0,6*t+.3),project(s*9.5,0,2.8*t+.3),'#49191644')
  for(let z of [2.96,5.87])for(let x of [8.13,8.87])line(g,project(s*x,0,z*t),project(s*x,.52,z*t),'#c8c4b8',4)
  quad(g,project(s*8,.5,2.8*t),project(s*8,.5,6*t),project(s*9,.5,6*t),project(s*9,.5,2.8*t),'#f1eddd')
- quad(g,project(s*9,.5,2.8*t),project(s*9,.5,6*t),project(s*9,1.3,6*t),project(s*9,1.3,2.8*t),'#0b3a33')
+ quad(g,project(s*9,.5,2.8*t),project(s*9,.5,6*t),project(s*9,1.3,6*t),project(s*9,1.3,2.8*t),'#453472')
  }
  }
  line(g,project(-5.68,0,.4*f),project(7.1,0,.4*f),'#421d1d40',2)

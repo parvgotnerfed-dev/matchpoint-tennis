@@ -1,7 +1,7 @@
 import * as T from './three.min.js'
-import {athlete} from './player.js'
-import {mix,clamp} from './match.js'
-import {software} from './soft.js?v=2'
+import {athlete} from './player.js?v=3'
+import {mix,clamp} from './match.js?v=3'
+import {software} from './soft.js?v=3'
 const {random:r,PI,sin,cos,abs}=Math
 function texture(w,h,draw){
  let c=document.createElement('canvas');c.width=w;c.height=h;draw(c.getContext('2d'),w,h)
@@ -76,10 +76,10 @@ export function arena(canvas){
  light.position.set(-10,13,-5);light.castShadow=true;light.shadow.mapSize.set(1536,1536);light.shadow.normalBias=.018;light.shadow.bias=-.00025
  Object.assign(light.shadow.camera,{left:-18,right:18,top:18,bottom:-18,near:.15,far:50})
  world.add(light,new T.HemisphereLight(0xf9faff,0xe4a585,1.83))
- const audience=textured(texture(4096,512,stands)),dark=0x113631
+ const audience=textured(texture(4096,512,stands)),dark=0x453472
  const banner=textured(texture(2048,128,(g,w,h)=>{
- g.fillStyle='#10332e';g.fillRect(0,0,w,h);g.textAlign='center';g.font='bold italic 57px Arial'
- ;['V E L A','MATCHPOINT','C L A Y   O P E N','MATCHPOINT','V E L A'].forEach((v,i)=>{g.fillStyle=i===2?'#dfefc7':'#faf8e8';g.fillText(v,205+i*410,85,333)})
+ g.fillStyle='#453472';g.fillRect(0,0,w,h);g.textAlign='center';g.font='bold italic 57px Arial'
+ ;['V E L A','MATCHPOINT','C L A Y   O P E N','MATCHPOINT','V E L A'].forEach((v,i)=>{g.fillStyle=i===2?'#e8ddff':'#faf8e8';g.fillText(v,205+i*410,85,333)})
  }))
  for(let s of [-1,1]){
  block(dark,0,1.21,-18.4*s,26,2.42,.6)
@@ -101,8 +101,8 @@ export function arena(canvas){
  for(let t of [-1,1]){
  let pole=block(0xdfe4d7,s*8.25,.95,t*.55,.065,2.18,.065);pole.rotation.x=t*.18;pole.castShadow=true
  }
- block(0x173b31,s*8.25,1.9,0,1.1,.15,1).castShadow=true
- block(0x15372e,s*8.75,2.22,0,.12,.8,1)
+ block(0x453472,s*8.25,1.9,0,1.1,.15,1).castShadow=true
+ block(0x453472,s*8.75,2.22,0,.12,.8,1)
  for(let j=0;j<6;j++)block(0xc2cfc0,s*8.25,.28+j*.29,.72-j*.055,.88,.04,.1)
  }
  const netMap=texture(2048,256,(g,w,h)=>{
@@ -126,7 +126,7 @@ export function arena(canvas){
  let trail=Array.from({length:7},()=>add(sphere,new T.MeshBasicMaterial({color:0xeeff49,transparent:true,opacity:.15,depthWrite:false}),0,-1,0,.05,.05,.05))
  function resize(){
  const a=camera.aspect=innerWidth/innerHeight
- renderer.setPixelRatio(Math.min(1.75,devicePixelRatio,Math.sqrt(2350000/(innerWidth*innerHeight))))
+ renderer.setPixelRatio(Math.min(1.75,devicePixelRatio,Math.sqrt(1750000/(innerWidth*innerHeight))))
  renderer.setSize(innerWidth,innerHeight,false)
  camera.fov=Math.max(40,2*Math.atan(.365/a)*180/PI)
  camera.updateProjectionMatrix()
@@ -148,7 +148,7 @@ export function arena(canvas){
  let t=.005*(i+1);v.visible=m.phase==='flight'&&b.y>.12
  if(v.visible){v.position.set(b.x-b.vx*t,b.y-b.vy*t,b.z-b.vz*t);v.scale.setScalar(radius*(.93-i*.1));v.material.opacity=.24-i*.03}
  })
- cx=renderer.cpu?0:mix(cx,dir*(m.p[me].x*.33+b.x*.10),1-Math.exp(-dt*3.2))
+ cx=renderer.cpu?0:mix(cx,dir*(m.p[me].x*.27+b.x*.055),1-Math.exp(-dt*3.2))
  camera.position.set(cx,portrait?10.7:8.6,portrait?26:24)
  camera.lookAt(cx*.32,0,portrait?5:6.6)
  renderer.render(scene,camera)

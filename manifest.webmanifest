@@ -1,0 +1,11 @@
+{
+ "name": "Matchpoint Tennis",
+ "short_name": "Matchpoint",
+ "start_url": "./",
+ "scope": "./",
+ "display": "fullscreen",
+ "orientation": "landscape",
+ "theme_color": "#e6dfff",
+ "background_color": "#e6dfff",
+ "icons": [{"src":"icon.svg","type":"image/svg+xml","sizes":"any","purpose":"any"}]
+}
