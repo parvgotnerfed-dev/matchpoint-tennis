@@ -5,6 +5,8 @@ export function software(canvas){
  const ctx=canvas.getContext('2d',{alpha:false}),back=document.createElement('canvas'),g=back.getContext('2d')
  const tile=document.createElement('canvas'),brush=tile.getContext('2d')
  let W,H,ready=false,reversed,view=new T.Matrix4(),vp=new T.Matrix4()
+ const shadowSize=new Float64Array(8),shadowX=new Float64Array(8),shadowY=new Float64Array(8)
+ const normalX=[1,1,0,-1,-1,-1,0,1],normalY=[0,1,1,1,0,-1,-1,-1]
  const project=(x,y,z)=>{
  let p=new T.Vector3(x,y,z).applyMatrix4(vp)
  return [(1+p.x)*W*.5,(1-p.y)*H*.5]
@@ -44,7 +46,11 @@ export function software(canvas){
  }
  line(g,project(-5.68,0,.4*f),project(7.1,0,.4*f),'#421d1d40',2)
  }
+ // Fixed camera: keep the full string grid out of the per-frame draw loop.
+ const netLayer=document.createElement('canvas')
  function net(){
+ const ctx=netLayer.getContext('2d')
+ netLayer.width=W;netLayer.height=H
  const cord=x=>.914+.156*(x/6.38)**2
  for(let j=-115;j<=115;j++){
  let x=j*6.38/115;line(ctx,project(x,0,0),project(x,cord(x),0),'#18191ebb',.67)
@@ -104,12 +110,12 @@ export function software(canvas){
  }
  }
  return {cpu:true,shadowMap:{},setPixelRatio(){},setSize(w,h){
- let scale=min(1.6,Math.sqrt(1850000/(w*h)))
+ let scale=min(1.5,Math.sqrt(1420000/(w*h)))
  W=canvas.width=back.width=Math.round(w*scale);H=canvas.height=back.height=Math.round(h*scale);ready=false
  },render(scene,camera){
  let world=scene.children[0];world.updateMatrixWorld();camera.updateMatrixWorld()
  view.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);vp.multiplyMatrices(view,world.matrixWorld)
- if(!ready||reversed!==!!world.rotation.y){reversed=!!world.rotation.y;build(world);ready=true}
+ if(!ready||reversed!==!!world.rotation.y){reversed=!!world.rotation.y;build(world);net();ready=true}
  ctx.drawImage(back,0,0)
  const circles=world.children.filter(o=>o.geometry?.type==='SphereGeometry'),models=world.children.filter(o=>o.isGroup)
  const ring=world.children.find(o=>o.geometry?.type==='RingGeometry')
@@ -120,35 +126,35 @@ export function software(canvas){
  oval(pt,size*.6,'#351d2640',.2)
  // Project the animated body and racket onto the ground in the sun direction.
  ctx.beginPath()
- const v=new T.Vector3(),inv=world.matrixWorld.clone().invert(),mat=new T.Matrix4()
+ const inv=world.matrixWorld.clone().invert(),mat=new T.Matrix4()
  model.traverse(o=>{
  if(!o.isMesh)return
  const a=o.geometry.attributes.position.array
  mat.multiplyMatrices(inv,o.matrixWorld)
- const pts=[]
- for(let n=0;n<a.length;n+=12){
- v.fromArray(a,n).applyMatrix4(mat)
- pts.push(project(v.x+v.y*.78,.01,v.z+v.y*.39))
+ // Project a small convex outline without sorting a new point cloud per limb.
+ const me=mat.elements,screen=vp.elements
+ const stride=3*Math.max(1,Math.ceil(a.length/120))
+ const extent=shadowSize;extent.fill(-Infinity)
+ for(let n=0;n<a.length;n+=stride){
+ const x=a[n],y=a[n+1],z=a[n+2]
+ const h=me[1]*x+me[5]*y+me[9]*z+me[13]
+ const u=me[0]*x+me[4]*y+me[8]*z+me[12]+h*.78
+ const w=me[2]*x+me[6]*y+me[10]*z+me[14]+h*.39
+ const r=1/(screen[3]*u+screen[11]*w+screen[15])
+ const sx=(1+(screen[0]*u+screen[8]*w+screen[12])*r)*W*.5
+ const sy=(1-(screen[1]*u+screen[9]*w+screen[13])*r)*H*.5
+ for(let j=0;j<8;j++){
+ const score=sx*normalX[j]+sy*normalY[j]
+ if(score>extent[j]){extent[j]=score;shadowX[j]=sx;shadowY[j]=sy}
  }
- pts.sort((a,b)=>a[0]-b[0]||a[1]-b[1])
- let hull=[]
- for(let pass=0;pass<2;pass++){
- const start=hull.length
- for(let p of pts){
- while(hull.length>=start+2){
- let a=hull[hull.length-2],b=hull[hull.length-1]
- if((b[0]-a[0])*(p[1]-a[1])>(b[1]-a[1])*(p[0]-a[0]))break
- hull.pop()
  }
- hull.push(p)
- }
- hull.pop();pts.reverse()
- }
- if(hull.length>2){ctx.moveTo(...hull[0]);for(let p of hull)ctx.lineTo(...p);ctx.closePath()}
+ ctx.moveTo(shadowX[0],shadowY[0])
+ for(let j=1;j<8;j++)ctx.lineTo(shadowX[j],shadowY[j])
+ ctx.closePath()
  })
  ctx.fillStyle='#39151c55';ctx.fill()
  }
- person(models[reversed?0:1]);net();person(models[reversed?1:0])
+ person(models[reversed?0:1]);ctx.drawImage(netLayer,0,0);person(models[reversed?1:0])
  for(let i=circles.length-1;i>=0;i--){
  const o=circles[i],p=o.position;if(!o.visible)continue
  const xy=project(p.x,p.y,p.z),rad=max(4,abs(project(p.x+o.scale.x,p.y,p.z)[0]-xy[0]))

@@ -1,7 +1,7 @@
 import * as T from './three.min.js'
-import {athlete} from './player.js?v=3'
-import {mix,clamp} from './match.js?v=3'
-import {software} from './soft.js?v=3'
+import {athlete} from './player.js?v=4'
+import {mix,clamp} from './match.js?v=4'
+import {software} from './soft.js?v=4'
 const {random:r,PI,sin,cos,abs}=Math
 function texture(w,h,draw){
  let c=document.createElement('canvas');c.width=w;c.height=h;draw(c.getContext('2d'),w,h)
@@ -126,15 +126,20 @@ export function arena(canvas){
  let trail=Array.from({length:7},()=>add(sphere,new T.MeshBasicMaterial({color:0xeeff49,transparent:true,opacity:.15,depthWrite:false}),0,-1,0,.05,.05,.05))
  function resize(){
  const a=camera.aspect=innerWidth/innerHeight
- renderer.setPixelRatio(Math.min(1.75,devicePixelRatio,Math.sqrt(1750000/(innerWidth*innerHeight))))
+ renderer.setPixelRatio(Math.min(1.75,devicePixelRatio,Math.sqrt(1750000/(innerWidth*innerHeight)))*quality)
  renderer.setSize(innerWidth,innerHeight,false)
- camera.fov=Math.max(40,2*Math.atan(.365/a)*180/PI)
+ camera.fov=Math.max(37.8,2*Math.atan(.36/a)*180/PI)
  camera.updateProjectionMatrix()
  }
+ let cx=0,quality=1,slow=0
  resize();window.addEventListener('resize',resize)
- let cx=0
  return function render(m,me,dt){
  const b=m.b,dir=me?-1:1,portrait=camera.aspect<.9
+ // Reduce fill load once on slower GPUs. Keep simulation and input at full rate.
+ if(!renderer.cpu&&quality===1){
+ slow=clamp(slow+(dt>.026?1:-.6),0,55)
+ if(slow>=55){quality=.8;resize()}
+ }
  world.rotation.y=me?PI:0
  for(let i=0;i<2;i++){
  let p=m.p[i];players[i](p,m);feet[i].position.set(p.x,.014,p.z)
@@ -148,9 +153,9 @@ export function arena(canvas){
  let t=.005*(i+1);v.visible=m.phase==='flight'&&b.y>.12
  if(v.visible){v.position.set(b.x-b.vx*t,b.y-b.vy*t,b.z-b.vz*t);v.scale.setScalar(radius*(.93-i*.1));v.material.opacity=.24-i*.03}
  })
- cx=renderer.cpu?0:mix(cx,dir*(m.p[me].x*.27+b.x*.055),1-Math.exp(-dt*3.2))
- camera.position.set(cx,portrait?10.7:8.6,portrait?26:24)
- camera.lookAt(cx*.32,0,portrait?5:6.6)
+ cx=renderer.cpu?0:mix(cx,dir*(m.p[me].x*.22+b.x*.026),1-Math.exp(-dt*3.2))
+ camera.position.set(cx,portrait?10.7:7.95,portrait?26:23.75)
+ camera.lookAt(cx*.32,0,portrait?5:6.85)
  renderer.render(scene,camera)
  }
 }

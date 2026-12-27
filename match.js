@@ -9,31 +9,46 @@ export function match(ai=1,first=0){
 function setup(m){
  const count=m.pts[0]+m.pts[1],s=m.server=(m.first+Math.floor((count+1)/2))%2
  m.box=count%2?-1:1;m.phase='ready';m.time=m.rally=m.speed=0
- m.p.forEach((p,i)=>Object.assign(p,{x:m.box*side(i)*(i===s?1.05:1.8),z:side(i)*(i===s?12.25:11.55),vx:0,vz:0,swing:1,hand:1,contact:1,charge:0,step:0,over:false,queue:null,last:p.last||0,recovery:0,offset:0,wind:0,miss:0}))
+ m.p.forEach((p,i)=>Object.assign(p,{x:m.box*side(i)*(i===s?1.05:1.8),z:side(i)*(i===s?12.25:11.55),vx:0,vz:0,swing:1,hand:1,contact:1,charge:0,step:0,over:false,queue:null,last:p.last||0,recovery:0,guide:0,manual:false,offset:0,wind:0,miss:0}))
  m.b={x:m.p[s].x-.34*side(s),y:1,z:side(s)*11.94,hitter:s,bounces:0}
  m.serveDelay=1.25+random()*.42
 }
-function event(m,type,power){m.events.push({id:++m.seq,type,power});if(m.events.length>5)m.events.shift()}
+function event(m,type,power){m.events.push({id:++m.seq,type,power,x:m.b.x,z:m.b.z});if(m.events.length>5)m.events.shift()}
 function point(m,winner,reason){
  m.best=Math.max(m.best,m.rally);if(reason!=='Out'&&reason!=='Net')m.winners[winner]++;m.pts[winner]++;m.winner=winner;m.reason=reason;m.phase='point';m.time=0;event(m,'point',m.rally)
 }
+// Velocity follows stick deflection, with a quicker plant than push-off.
+// The exponential response rounds the ends of each stride. Limit acceleration
+// at high speed so changes in direction still have weight.
 function move(p,x,z,dt,speed,i){
  const len=Math.max(1,hypot(x,z)),vx=x/len*speed,vz=z/len*speed
- // Brake into a plant, then push off. Preserve a short skid at sprint speed.
- const turn=vx*p.vx+vz*p.vz<0,braking=hypot(vx,vz)<hypot(p.vx,p.vz)
- const accel=turn?31:braking?26:speed>6?24:19
- const k=clamp(dt*accel/Math.max(.001,hypot(vx-p.vx,vz-p.vz)))
- p.vx=mix(p.vx,vx,k);p.vz=mix(p.vz,vz,k)
- p.x=clamp(p.x+p.vx*dt,-6.1,6.1);p.z=side(i)*clamp(side(i)*(p.z+p.vz*dt),1.25,14.1)
+ const oldX=p.vx,oldZ=p.vz,change=hypot(vx-oldX,vz-oldZ)
+ const braking=clamp(((oldX-vx)*oldX+(oldZ-vz)*oldZ)/Math.max(.001,oldX*oldX+oldZ*oldZ))
+ const k=Math.min(1-exp(-dt*(14+16*braking)),dt*(21+22*braking)/Math.max(.001,change))
+ p.vx=mix(oldX,vx,k);p.vz=mix(oldZ,vz,k)
+ if(abs(p.vx-vx)<.042)p.vx=vx
+ if(abs(p.vz-vz)<.042)p.vz=vz
+ const a=p.x,b=p.z
+ p.x=clamp(a+(oldX+p.vx)*dt*.5,-6.1,6.1)
+ p.z=side(i)*clamp(side(i)*(b+(oldZ+p.vz)*dt*.5),1.25,14.1)
  if(p.x*p.vx>0&&abs(p.x)>=6.1)p.vx=0
  if((abs(p.z)>=14.1&&p.vz*side(i)>0)||(abs(p.z)<=1.25&&p.vz*side(i)<0))p.vz=0
- p.step+=hypot(p.vx,p.vz)*dt*2.29
+ p.step+=hypot(p.x-a,p.z-b)*2.29
+}
+// Same projected drag and loss of pace as the live bounce, including slices.
+const flightTime=(distance,speed)=>-Math.log1p(-Math.min(.99999,drag*distance/Math.max(.01,speed)))/drag
+export function untilContact(b,p,i){
+ const s=side(i),z=s*p.z-.48,dist=z-s*b.z,v=abs(b.vz)
+ if(dist<=0)return dist/Math.max(.01,v)
+ if(b.bounces||z<=s*b.tz)return flightTime(dist,v)
+ const before=Math.max(0,s*(b.tz-b.z))
+ return flightTime(before,v)+flightTime(dist-before,(v-drag*before)*.68)
 }
 // Predict the ball at the player's depth. Keep space for a forehand or backhand.
 export function intercept(b,p,i){
  const s=side(i),depth=s*b.tz
  let z=s*clamp(s*p.z,Math.min(13,depth+1.05),13.6)
- if((b.slice||depth<6&&!b.serve)&&abs(p.z)>depth+3.4)z=s*(depth+2.78)
+ if(b.slice||depth<6&&!b.serve)z=s*Math.min(s*z,depth+2.95)
  if(!b.serve&&s*p.z<depth-1.1)z=p.z
  const x=b.tx+(z-s*.55-b.tz)*b.vx/b.vz
  return {x:clamp(x,-5.8,5.8),z}
@@ -49,13 +64,13 @@ function decide(m,p){
 }
 function strike(m,i,q,serve){
  const p=m.p[i],b=m.b,s=side(i),power=clamp(q.power)
- p.recovery=.17;p.contactX=(b.x-p.x)*s;p.contactZ=(p.z-b.z)*s;p.hand=serve?1:sign((b.x-p.x)*s)||1;p.swing=0;p.contact=b.y;p.over=serve||b.y>1.78;p.queue=null;p.charge=0
+ p.recovery=.135;p.contactX=(b.x-p.x)*s;p.contactZ=(p.z-b.z)*s;p.hand=serve?1:sign((b.x-p.x)*s)||1;p.swing=0;p.contact=b.y;p.over=serve||b.y>1.78;p.queue=null;p.charge=0
  let slice=q.kind==='slice'&&!serve,lob=q.kind==='lob'&&!serve
  const reach=hypot(b.x-p.x,(b.z-p.z)*.67)
  let risk=serve?0:Math.max(0,reach-.92)*.99+Math.max(0,hypot(p.vx,p.vz)-4.2)*.1+Math.max(0,power-.8)*1.26
- const spread=.15+risk*(.55+.97*power)+.18*clamp(m.rally/18)*power
+ const spread=.085+risk*(.44+.91*power)+.07*clamp(m.rally/18)*power
  let tx=serve?-s*m.box*(2.24-s*m.box*q.aim*1.48):clamp(q.aim,-1,1)*(slice?3.66:3.78)+rand()*spread
- let depth=serve?5.55+rand()*.5:(slice?4.45+power*2.45:lob?10.35:7.55+power*3.22)-s*(q.depth||0)*.72+rand()*spread*1.55
+ let depth=serve?5.55+rand()*.22:(slice?4.45+power*2.45:lob?10.35:7.55+power*3.22)-s*(q.depth||0)*.72+rand()*spread*1.55
  if(q.bot){
  const d=m.ai,scramble=clamp((reach-.64)*1.2+abs(p.vx)*.135,0,1.6)
  if(random()<[.09,.03,.008][d]+scramble*[.13,.087,.04][d]+Math.min(.09,m.rally*.002)){
@@ -67,17 +82,25 @@ function strike(m,i,q,serve){
  let t=serve?.91-power*.34:lob?1.97:slice?.99+dist*.023:(.46+dist*.044)*(1-.415*power)
  let g=serve?10.2:lob?9.81:slice?8.85:10.4+power*3
  // Integrate horizontal drag analytically. Vary spin and net clearance with shot quality.
- for(let k=0;k<32;k++){
- let tn=-Math.log(1-drag*travel(t)*abs(b.z)/dist)/drag
- let y=b.y+((.034-b.y)/t+g*t/2)*tn-.5*g*tn*tn
- if(y>1.14+abs(tx)*.021-risk*.24)break
- t+=.024
+ const clears=duration=>{
+ const tn=flightTime(abs(b.z),dist/travel(duration))
+ const y=b.y+((.034-b.y)/duration+g*duration/2)*tn-.5*g*tn*tn
+ return y>1.14+abs(tx)*.021-risk*.24
+ }
+ // Solve for the fastest safe arc continuously, without 24 ms speed steps.
+ if(!clears(t)){
+ let lo=t,hi=t+.768
+ for(let j=0;j<12;j++){
+ const mid=(lo+hi)*.5
+ if(clears(mid))hi=mid;else lo=mid
+ }
+ t=hi
  }
  Object.assign(b,{tx,tz,vx:(tx-b.x)/travel(t),vz:(tz-b.z)/travel(t),vy:(.034-b.y)/t+g*t/2,g,hitter:i,bounces:0,slice,serve})
  m.speed=Math.round(3.6*hypot(b.vx,b.vz,b.vy));m.fastest=Math.max(m.fastest,m.speed);m.rally++;m.lastShot=serve?'Serve':lob?'Lob':slice?'Slice':b.y>1.78?'Smash':power>.77?'Power':power<.3?'Soft':'Drive';m.phase='flight';m.time=0
  const receiver=m.p[1-i],lane=intercept(b,receiver,1-i)
  receiver.offset=clamp((lane.x-receiver.x)*1.25,-1,1)*.57
- receiver.miss=0
+ receiver.miss=0;receiver.manual=false;receiver.guide=0
  m.p[1-i].delay=([.4,.29,.19][m.ai]||0)+random()*.09
  m.p[1-i].error=rand()*([.9,.62,.31][m.ai]||0)
  event(m,slice?'slice':'hit',power)
@@ -112,10 +135,10 @@ export function tick(m,keys,dt){
  const wind=preparing?clamp(.36+.72*(p.queue?.power||p.charge)):0
  p.wind=mix(p.wind,wind,1-exp(-dt*16))
  if(m.phase!=='flight'){
- if(i!==s&&!cpu)move(p,u.x,u.z,dt,4.9,i)
+ if(i!==s&&!cpu)move(p,u.x,u.z,dt,6.35,i)
  continue
  }
- let dx=u.x,dz=u.z,speed=6.8-.84*clamp((m.rally-6)/15)
+ let dx=u.x,dz=u.z,speed=6.35
  if(cpu){
  speed=[4.1,4.85,5.78][m.ai]-.73*clamp((m.rally-6)/15)
  let target={x:0,z:-11.1}
@@ -125,20 +148,23 @@ export function tick(m,keys,dt){
  }
  dx=(target.x-p.x)*.87;dz=(target.z-p.z)*.85
  }else if(!incoming){
- // The direction held at impact is aim. Don't sprint in that direction after contact.
- if(p.recovery>0){dx=dz=0}
- else if(!dx&&!dz){
- dx=clamp(-p.x*.38,-.42,.42)
- dz=abs(p.z)>8?clamp((dir*11.6-p.z)*.52,-.42,.42):0
- }
+ // Let go to plant. Blend out of the follow-through without pulling to centre.
+ const push=1-p.recovery/.135
+ dx*=push*push;dz*=push*push
  }else{
  const target=intercept(b,p,i),toX=target.x-p.offset-p.x,toZ=target.z-p.z
- const timeLeft=dir*(p.z-b.z)/Math.max(1,abs(b.vz))
- const assistance=preparing?.71:m.ai===0?.41:m.ai===2?.115:.22
- // Holding a stroke lets you aim across the court without fighting the movement keys.
- if(preparing||!dx||abs(toX)<1.12&&dx*toX>0)dx=clamp(toX*.96-p.vx*.032,-assistance,assistance)
- if(!dz||preparing)dz=clamp(toZ*.87-p.vz*.032,-.85,.85)
- if(timeLeft<-.08&&!b.bounces&&!preparing){dx=u.x;dz=u.z}
+ const timeLeft=untilContact(b,p,i)
+ if(!preparing&&hypot(dx,dz)>.075)p.manual=true
+ // Charging transfers direction to shot aim. Fade into the footwork assist
+ // rather than switching speeds at a fixed distance from the ball.
+ const guide=preparing?1:p.manual?0:.46
+ p.guide=mix(p.guide,guide,1-exp(-dt*(preparing?24:32)))
+ const cap=preparing?.90:.69
+ const trackX=clamp(toX*1.32-p.vx*.049,-cap,cap)
+ const trackZ=clamp(toZ*1.26-p.vz*.049,-cap,cap)
+ const weight=p.guide*clamp((timeLeft+.12)/.12)
+ dx=mix(dx,trackX,weight)
+ dz=mix(dz,trackZ,weight)
  }
  move(p,dx,dz,dt,speed,i)
  if(p.queue){
@@ -157,16 +183,24 @@ export function tick(m,keys,dt){
  if(f===1)strike(m,s,m.shot,true)
  return
  }
- let prev=b.z
- b.z+=b.vz*travel(dt);b.x+=b.vx*travel(dt);b.vx*=exp(-drag*dt);b.vz*=exp(-drag*dt)
- b.y+=b.vy*dt-b.g*dt*dt*.5;b.vy-=b.g*dt
- if(prev*b.z<=0&&b.y<.948+.14*(b.x/5.48)**2){point(m,1-b.hitter,'Net');return}
- if(b.y<.034&&b.vy<0){
- b.y=.034
+ // Split the step at the precise impact time. Integrate the remainder
+ // with the new velocity so the visible bounce matches the landing ring.
+ function fly(t){
+ const d=travel(t),decay=exp(-drag*t)
+ b.z+=b.vz*d;b.x+=b.vx*d;b.vx*=decay;b.vz*=decay
+ b.y+=b.vy*t-b.g*t*t*.5;b.vy-=b.g*t
+ }
+ if(b.z*b.vz<0&&abs(b.z)<=abs(b.vz)*travel(dt)){
+ const t=flightTime(abs(b.z),abs(b.vz)),x=b.x+b.vx*travel(t)
+ if(b.y+b.vy*t-.5*b.g*t*t<.948+.14*(x/5.48)**2){fly(t);point(m,1-b.hitter,'Net');return}
+ }
+ if(b.y+(b.vy-.5*b.g*dt)*dt<=.034&&b.vy<0){
+ const t=clamp((b.vy+Math.sqrt(b.vy*b.vy+2*b.g*Math.max(0,b.y-.034)))/b.g,0,dt)
+ fly(t);b.y=.034
  if(b.bounces){point(m,b.hitter,'Double bounce');return}
  if(abs(b.tx)>4.14||abs(b.tz)>(b.serve?6.425:11.91)){point(m,1-b.hitter,'Out');return}
  b.vy*=b.slice?-.53:-.729;b.vx*=.68;b.vz*=.68;b.g=9.81;b.bounces++
- event(m,'bounce',b.vy)
- }
+ event(m,'bounce',b.vy);fly(dt-t)
+ }else fly(dt)
  if(abs(b.z)>15.35||abs(b.x)>7.6)point(m,b.bounces?b.hitter:1-b.hitter,b.bounces?'Winner':'Out')
 }

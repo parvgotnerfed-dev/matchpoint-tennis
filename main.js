@@ -1,38 +1,76 @@
 import {backup} from './relay.js?v=3'
 let relay
-import {input,match,tick,clamp,mix,side} from './match.js?v=3'
-import {arena} from './arena.js?v=3'
+import {input,match,tick,clamp,mix,side,untilContact} from './match.js?v=4'
+import {arena} from './arena.js?v=4'
 const $=s=>document.getElementById(s),now=()=>performance.now(),touch=()=>matchMedia('(any-pointer:coarse),(max-width:650px),(max-height:540px) and (max-width:960px)').matches
-let audio,sound=true,noise
+let audio,sound=true,bank,master,roomTone,noise
+// The one bank is decoded once. Play only the range for this contact.
+const clips=fetch(new URL('./court-fx.mp3',import.meta.url)).then(r=>r.ok?r.arrayBuffer():null).catch(()=>null)
 function unlock(){
  if(!sound)return
  if(!audio){
  const C=window.AudioContext||window.webkitAudioContext;if(!C)return
- audio=new C();noise=audio.createBuffer(1,audio.sampleRate*2,audio.sampleRate)
- let a=noise.getChannelData(0);for(let n=0;n<a.length;n++)a[n]=2*Math.random()-1
+ audio=new C({latencyHint:'interactive'})
+ master=audio.createGain();master.gain.value=.85;master.connect(audio.destination)
+ noise=audio.createBuffer(1,audio.sampleRate,audio.sampleRate)
+ const a=noise.getChannelData(0)
+ for(let n=0;n<a.length;n++)a[n]=2*Math.random()-1
+ // Soft early reflections from opposite sides of the stadium.
+ roomTone=audio.createBiquadFilter();roomTone.type='lowpass';roomTone.frequency.value=3550
+ for(const [time,level,pan] of [[.058,.115,-.57],[.102,.067,.55]]){
+ const delay=audio.createDelay(),gain=audio.createGain()
+ delay.delayTime.value=time;gain.gain.value=level;roomTone.connect(delay).connect(gain)
+ route(gain,master,pan)
+ }
+ clips.then(buf=>buf&&audio.decodeAudioData(buf)).then(data=>bank=data).catch(()=>{})
  }
  if(audio.state==='suspended')audio.resume().catch(()=>{})
 }
-function fx(type,force=0){
+function route(src,dest,pan){
+ if(audio.createStereoPanner){
+ const node=audio.createStereoPanner();node.pan.value=clamp(pan,-1,1);src.connect(node).connect(dest)
+ }else src.connect(dest)
+}
+function fx(type,force=0,x=0,z=0){
  if(!audio||!sound)return
- let t=audio.currentTime
- function pulse(hz,end,duration,volume,offset=0,noisy=false){
- const src=noisy?audio.createBufferSource():audio.createOscillator(),g=audio.createGain(),f=audio.createBiquadFilter(),start=t+offset
- if(noisy)src.buffer=noise
- f.type='bandpass';f.Q.value=1.2
- const pitch=noisy?f.frequency:src.frequency
- pitch.setValueAtTime(hz,start);pitch.exponentialRampToValueAtTime(end,start+duration)
- g.gain.setValueAtTime(.0001,start);g.gain.exponentialRampToValueAtTime(volume,start+.005);g.gain.exponentialRampToValueAtTime(.0001,start+duration)
- if(noisy)src.connect(f).connect(g);else src.connect(g)
- g.connect(audio.destination);src.start(start);src.stop(start+duration)
+ const t=audio.currentTime,rand=()=>Math.random()-.5
+ const p=clamp(force),pan=clamp(x*.096,-.67,.67),distance=clamp((12-z)/24)
+ const bus=audio.createGain()
+ bus.gain.value=1-.36*distance
+ route(bus,master,pan)
+ if(type!=='ui'&&type!=='point')bus.connect(roomTone)
+ function sample(offset,duration,level,rate=1,delay=0,fade=0){
+ if(!bank)return
+ const src=audio.createBufferSource(),vol=audio.createGain(),start=t+delay
+ src.buffer=bank;src.playbackRate.value=rate
+ vol.gain.setValueAtTime(level,start)
+ if(fade>0){vol.gain.setValueAtTime(level,start+duration/rate-fade);vol.gain.linearRampToValueAtTime(0,start+duration/rate)}
+ src.connect(vol).connect(bus);src.start(start,offset,duration)
  }
- let j=.96+.08*Math.random()
+ function air(hz,span,level,attack=.009){
+ const src=audio.createBufferSource(),f=audio.createBiquadFilter(),amp=audio.createGain()
+ src.buffer=noise;f.type='bandpass';f.Q.value=.84
+ f.frequency.setValueAtTime(hz,t);f.frequency.exponentialRampToValueAtTime(hz*.37,t+span)
+ amp.gain.setValueAtTime(.0001,t);amp.gain.exponentialRampToValueAtTime(level,t+attack);amp.gain.exponentialRampToValueAtTime(.0001,t+span)
+ src.connect(f).connect(amp).connect(bus);src.start(t,Math.random()*.5,span)
+ }
  if(type==='hit'||type==='slice'){
- pulse(235*j+65*force,83,.19,.46);pulse(632*j,407,.1,.1);pulse(type==='slice'?4900:2450,620,.18,.68,0,true);pulse(1150,600,.3,.085,.09,true)
- }else if(type==='bounce'){pulse(165*j,77,.135,.25);pulse(1300,400,.11,.3,0,true)}
- else if(type==='step')pulse(950*j,350,.19,.16,0,true)
- else if(type==='point'){for(let n=0;n<30+Math.min(force,10)*4;n++)pulse(800+Math.random()*1800,680,.18,.115,Math.random()*1.06,true);pulse(700,930,1.65,.2,.1,true)}
- else pulse(660,440,.055,.06)
+ const slice=type==='slice'
+ sample(rand()>0?0:.25,.24,.41+.48*p,.79+.18*p+rand()*.095)
+ sample(.5,.23,.16+.20*p,.89+.22*p,.002)
+ if(slice||!bank)air(4100,.127,.19)
+ if(!bank)air(390,.09,.83,.002)
+ }else if(type==='swing')air(1050+420*p,.148,.074+.112*p,.063)
+ else if(type==='bounce'){
+ sample(rand()>0?.5:.75,.245,.23+.048*clamp(force,0,6),.86+.14*rand())
+ if(!bank)air(290,.095,.44,.003)
+ }else if(type==='step')sample(rand()>0?1:1.5,.38,.047+.13*p,.95+rand()*.18,0,.105)
+ else if(type==='slide'){sample(2,.49,.20,.94+rand()*.18,0,.18);air(2700,.25,.053,.032)}
+ else if(type==='point'){
+ const d=clamp(.87+.092*force,1,2.7)
+ sample(2.5,d,.155+.011*clamp(force,0,13),1+rand()*.05,.22,.46)
+ }else if(type==='net')air(1050,.17,.32)
+ else air(2400,.043,.12,.002)
 }
 document.addEventListener('pointerdown',unlock)
 $('audio').onclick=()=>{sound=!sound;$('waves').setAttribute('d',sound?'M16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14':'M16 9l6 6m0-6-6 6');if(sound){unlock();fx('ui')}else audio?.suspend()}
@@ -87,12 +125,14 @@ function resetPad(){
  for(const el of $('pad').children)el.classList.remove('lit')
  for(const id of ['lob','slice','hit'])$(id).classList.remove('lit')
 }
-let level=1,m,draw,keys=[input(),input()],mode='',me=0,peer,conn,room='',timer,netTime=0,frames=[],lastEvent=0,lastStep=0,epoch=0,again=false,them=false,onlineAt=0
+const feet=[{},{}]
+let swingId=''
+let level=1,m,draw,keys=[input(),input()],mode='',me=0,peer,conn,room='',timer,netTime=0,frames=[],lastEvent=0,epoch=0,again=false,them=false,onlineAt=0
 const online=()=>mode==='host'||mode==='guest',levels=['Easy','Medium','Hard']
 let held={},joy={x:0,z:0},dismiss=null
 function clearInputs(){
  resetPad();held={};joy={x:0,z:0};$('stick').firstElementChild.style.transform=''
- keys.forEach(u=>Object.assign(u,{x:0,z:0,key:''}))
+ keys.forEach(u=>Object.assign(u,{x:0,z:0,key:''}));resetAim()
 }
 function dialog(title,html,close){
  $('title').textContent=title;$('panel').innerHTML=html;$('shade').hidden=false;dismiss=close;$('close').hidden=!close
@@ -101,7 +141,7 @@ function hide(){$('shade').hidden=true;dismiss=null}
 $('close').onclick=()=>dismiss?.()
 const button=(id,title,alt=false)=>'<button id="'+id+'" class="act '+(alt?'alt':'')+'">'+title+'</button>'
 function help(back){
- dialog('How to play','<p><b>Win the tiebreak.</b> First to 7, ahead by 2. The dot marks the server. Serve once, then switch every two points.</p><p><b>Move</b> with WASD, arrows or the thumbstick. On touchscreens, switch controls beside the sound button. Track the bounce ring. Release near the ball, up to half a second early.</p><p><b>Serve or hit</b> with Space or Hit. Tap for a soft shot, hold to load a drive. Aim left or right as you release. Forward plays deeper. A hard shot on the run can go out.</p><p><b>X</b> cuts a low slice. <b>C</b> lifts a lob. Let serves bounce once. Volley other shots or return before the second bounce.</p>'+button('done','Got it'),back)
+ dialog('How to play','<p><b>Win the tiebreak.</b> First to 7, ahead by 2. The dot marks the server. Serve once, then switch every two points.</p><p><b>Move</b> with WASD, arrows or the thumbstick. On touchscreens, switch controls beside the sound button. Track the bounce ring. Release near the ball, up to half a second early.</p><p><b>Serve or hit</b> with Space or Hit. Tap for a soft shot, hold to load a drive. Release movement to stop. While charging, tap a direction for a gentle angle or hold it to aim wide. Forward plays deeper. A hard shot on the run can go out.</p><p><b>X</b> cuts a low slice. <b>C</b> lifts a lob. Let serves bounce once. Volley other shots or return before the second bounce.</p>'+button('done','Got it'),back)
  $('done').onclick=back
 }
 $('how').onclick=()=>help(hide)
@@ -122,8 +162,8 @@ function start(kind,initial,replay=false){
 
  if(!draw){try{draw=arena($('court'))}catch(err){console.error(err);dialog('Court unavailable','<p>Reload in a browser with Canvas or WebGL support to play.</p>',home);return}}
  mode=kind;me=mode==='guest'?1:0;m=initial||match(kind==='ai'?level:kind==='local'?-2:-1,first)
- keys=[input(),input()];frames=[];lastStep=lastEvent=0;again=them=false;netTime=0;onlineAt=now()
- clearInputs();hide();$('layout').hidden=mode==='local';$('game').hidden=$('pause').hidden=false;$('menu').hidden=true
+ keys=[input(),input()];frames=[];lastEvent=0;swingId='';feet.forEach(f=>Object.assign(f,{step:0,speed:0,slide:0}));again=them=false;netTime=0;onlineAt=now()
+ simTime=now();acc=0;clearInputs();hide();$('layout').hidden=mode==='local';$('game').hidden=$('pause').hidden=false;$('menu').hidden=true
  $('mobile').style.visibility=mode==='local'?'hidden':''
  $('n0').textContent=mode==='local'?'Player 1':'You'
  $('n1').textContent=mode==='local'?'Player 2':mode==='ai'?'AI · '+levels[level]:'Rival'
@@ -179,6 +219,7 @@ function openRoom(code){
  if(host&&data.type==='keys'){
  const v=data.u
  if(!v||![v.x,v.z,v.power,v.aim,v.depth,v.id].every(Number.isFinite))return
+ advance(now())
  keys[1]={x:clamp(v.x,-1,1),z:clamp(v.z,-1,1),power:clamp(v.power),id:v.id,aim:clamp(v.aim,-1,1),depth:clamp(v.depth,-1,1),kind:['hit','slice','lob'].includes(v.kind)?v.kind:'hit',key:v.key?'hit':''}
  }
  if(host&&data.type==='keys'&&(m.phase==='over'||m.paused)&&data.round===(m.voteRound||0)&&them!==!!data.vote){
@@ -261,6 +302,7 @@ function pause(value){
 }
 function setPaused(value){
  if(m.paused===value)return
+ simTime=now();acc=0
  m.paused=value;again=them=false;m.voteRound=(m.voteRound||0)+1
  pauseUI();if(online())sendState()
 }
@@ -293,7 +335,23 @@ function finish(){
 }
 const moves=['KeyA','KeyD','KeyW','KeyS','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']
 const shots={Space:'hit',KeyX:'slice',KeyC:'lob',Enter:'hit',KeyK:'slice',KeyL:'lob'}
+// Accumulate each direction for the exact time it was held, independently
+// of paint speed or how often a phone delivers pointermove events.
+const aimState=[{},{}]
+function resetAim(){
+ for(const a of aimState)Object.assign(a,{x:0,z:0,t:now()})
+}
+function sampleAim(i,t){
+ const a=aimState[i],u=keys[i],elapsed=Math.max(0,t-a.t)
+ for(const k of ['x','z']){
+ const tau=!u[k]?62:82
+ a[k]=mix(a[k],u[k],1-Math.exp(-elapsed/tau))
+ }
+ a.t=t;return a
+}
 function movement(){
+ const t=now();advance(t)
+ sampleAim(me,t);if(mode==='local')sampleAim(1,t)
  const ax=(a,b)=>(held[a]?1:0)-(held[b]?1:0)
  let u=keys[me],v=keys[1],dir=side(me)
  let x=ax('ArrowRight','ArrowLeft'),z=ax('ArrowDown','ArrowUp')
@@ -303,10 +361,12 @@ function movement(){
 }
 function hit(i,kind,down){
  if(!m||m.paused||m.phase==='over')return
+ const t=now();advance(t)
  const u=keys[i]
- if(down&&!u.key){u.key=kind;u.start=now()}
+ if(down&&!u.key){u.key=kind;u.start=t}
  if(!down&&u.key===kind){
- u.kind=kind;u.power=clamp((now()-u.start)/680);u.aim=u.x;u.depth=u.z;u.id++;u.key=''
+ const a=sampleAim(i,t)
+ u.kind=kind;u.power=clamp((t-u.start)/680);u.aim=a.x;u.depth=a.z;u.id++;u.key=''
  }
  sendKeys()
 }
@@ -324,7 +384,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&m&&!m.paus
 const stick=$('stick'),pad=$('pad')
 function moveStick(e){
  const rect=stick.getBoundingClientRect(),x=e.clientX-rect.x-rect.width/2,z=e.clientY-rect.y-rect.height/2
- const distance=Math.hypot(x,z),length=clamp((distance/rect.width-.06)/.24),d=Math.max(1,distance)
+ const distance=Math.hypot(x,z),length=clamp((distance/rect.width-.075)/.315)**1.28,d=Math.max(1,distance)
  joy.x=x/d*length;joy.z=z/d*length
  stick.firstElementChild.style.transform='translate('+joy.x*rect.width*.28+'px,'+joy.z*rect.height*.28+'px)'
  movement()
@@ -335,9 +395,13 @@ stick.onlostpointercapture=e=>{if(e.pointerId!==stickPointer)return;stickPointer
 function pressPad(e){
  const rect=pad.getBoundingClientRect()
  const x=(e.clientX-rect.left)/rect.width-.5,z=(e.clientY-rect.top)/rect.height-.5
- const d=Math.max(.11,Math.hypot(x,z))
- fingers.set(e.pointerId,[Math.abs(x/d)>.42?Math.sign(x):0,Math.abs(z/d)>.42?Math.sign(z):0])
- updatePad()
+ const d=Math.hypot(x,z),prev=fingers.get(e.pointerId)||[0,0]
+ // A distinct inner dead zone and different entry/exit angles keep a
+ // horizontal thumb slide from flickering between straight and diagonal.
+ const axis=(v,last)=>d<.115?0:Math.abs(v/d)>(last*v>0?.44:.57)?Math.sign(v):0
+ const pair=[axis(x,prev[0]),axis(z,prev[1])]
+ fingers.set(e.pointerId,pair)
+ if(pair[0]!==prev[0]||pair[1]!==prev[1])updatePad()
 }
 function updatePad(){
  joy.x=joy.z=0
@@ -372,14 +436,14 @@ function hud(){
  if(ready){
  message=local?(mine?'P1 · Space':'P2 · Enter')+' to serve':mine?(touch()?'Hold Serve, then release':'Hold Space, release to serve'):'Opponent serving'
  }else if(m.phase==='flight'&&b.hitter!==me&&!local){
- let dist=(p.z-b.z)*side(me),time=dist/Math.max(1,Math.abs(b.vz))
- if(time<(me?.55:.46)&&time>-.04&&!p.queue)message=u.key?'Release now':touch()?'Tap Hit':'Hit · Space'
+ const time=untilContact(b,p,me)
+ if(time<(me?.57:.45)&&time>-.04&&!p.queue)message=u.key?'Release now':touch()?'Tap Hit':'Hit · Space'
  else if(m.pts[0]+m.pts[1]===0&&!u.key)message=touch()?'Move to the ring and hold Hit':'Move with WASD or arrows · Hold Space'
  }
  if(p.miss&&m.phase==='flight'&&b.hitter!==me)message='Early swing'
  $('hint').classList.toggle('now',message==='Release now'||message==='Tap Hit'||message==='Hit · Space')
  put('hint',message);put($('hit').lastElementChild,ready&&mine?'Serve':'Hit')
- const charge=local?Math.max(p.charge,m.p[1].charge):mode==='guest'&&u.key?clamp((now()-u.start)/680):p.charge
+ const charge=local?Math.max(p.charge,m.p[1].charge):u.key&&(ready&&mine||m.phase==='flight'&&b.hitter!==me)?clamp((now()-u.start)/680):0
  $('meter').hidden=!charge||m.phase==='point'
  if(charge){$('meter').lastChild.style.width=charge*100+'%';put($('meter').firstChild,charge<.31?'Soft':charge<.77?'Drive':'Power')}
  if(m.phase==='point'&&$('call').hidden){
@@ -387,17 +451,50 @@ function hud(){
  const detail=document.createElement('small');detail.textContent=m.reason+'  ·  '+m.pts[me]+' – '+m.pts[1-me];$('call').append(detail)
  }else if(m.phase!=='point')$('call').hidden=true
  if(m.phase==='over')finish()
- for(const e of m.events)if(e.id>lastEvent){fx(e.type,e.power);lastEvent=e.id}
- if(p.step-lastStep>Math.PI){fx('step');lastStep=p.step}
- if(lastStep>p.step)lastStep=0
+ const dir=side(me)
+ for(const e of m.events)if(e.id>lastEvent){
+ fx(e.type,e.power,dir*(e.x||0),dir*(e.z||0))
+ if(e.type==='point'&&m.reason==='Net')fx('net')
+ lastEvent=e.id
+ }
+ if(m.phase==='flight'||m.phase==='toss'){
+ const r=m.phase==='toss'?m.server:1-b.hitter,h=m.p[r]
+ const eta=m.phase==='toss'?.62-m.time:untilContact(b,h,r)
+ const id=m.pts.join('-')+'/'+m.rally
+ if(swingId!==id&&eta<.128&&eta>-.025&&(h.queue||m.phase==='toss')){
+ swingId=id;fx('swing',h.queue?.power??m.shot?.power,dir*h.x,dir*h.z)
+ }
+ }
+ m.p.forEach((person,i)=>{
+ const f=feet[i],speed=Math.hypot(person.vx,person.vz)
+ if(person.step<f.step)f.step=0
+ if(person.step-f.step>=Math.PI){
+ if(speed>1.4)fx('step',speed/6.35,dir*person.x,dir*person.z)
+ f.step=person.step
+ }
+ if(f.speed>4.55&&speed<=4.55&&m.clock>f.slide){
+ fx('slide',1,dir*person.x,dir*person.z);f.slide=m.clock+.46
+ }
+ f.speed=speed
+ })
 }
-let last=now(),acc=0
+let last=now(),simTime=last,acc=0
+// Consume the previous input up to the event before mutating it. A short tap
+// entirely between frames still produces the same number of physics steps.
+function advance(t){
+ if(!m||mode==='guest')return
+ const elapsed=clamp((t-simTime)/1000,0,.12)
+ simTime=t
+ if(m.paused||m.phase==='over'){acc=0;return}
+ acc+=elapsed
+ while(acc>=1/120){tick(m,keys,1/120);acc-=1/120}
+}
 function frame(t){
  requestAnimationFrame(frame)
  let dt=clamp((t-last)/1000,0,.12);last=t
  if(!m)return
  if(mode==='guest')interpolate(t)
- else{acc+=dt;while(acc>=1/120){tick(m,keys,1/120);acc-=1/120}}
+ else advance(now())
  const idle=m.phase==='ready'&&!keys.some(u=>u.key||u.x||u.z)&&!m.p.some(p=>Math.abs(p.vx)+Math.abs(p.vz)>.01)
  if(online()&&t-netTime>=(m.paused||m.phase==='over'||idle?320:conn?.relay?72:30)){
  if(t-onlineAt>20000){failed('The connection timed out. Keep both game tabs open while playing.');return}
